@@ -1,0 +1,43 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The Blueberry Pie OS Authors
+
+ifneq ($(shell pwd -P | LC_ALL=C awk '!/^[A-Za-z0-9\/._+~-]+$$/ { bad = 1 } END { print ((bad || NR != 1) ? "bad" : "ok") }'),ok)
+$(error debian/rules: the path of the tree may have only letters, digits and /._+~-: $(CURDIR))
+endif
+ifneq ($(CURDIR),$(shell pwd -P))
+$(error debian/rules: make does not see the path of the tree as the shell does)
+endif
+ifneq ($(shell test -L debian -o -L debian/build -o -L debian/files.new && echo link; \
+	test -d debian/build && find debian/build -mindepth 1 -maxdepth 1 -type l; \
+	test -d debian/build/pie && find debian/build/pie -mindepth 1 -type l \( -xtype d -o \
+		\( ! -path debian/build/pie/bin/install_name_tool ! -path debian/build/pie/bin/otool \) \)),)
+$(error debian/rules: debian, debian/build or something rules.mk writes in it is a symlink)
+endif
+
+include /usr/share/pietoolchain/rules.mk
+
+BINUTILS := $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin
+
+$(OBJ)/.configured:
+	mkdir -p $(OBJ)/intl
+	touch $(OBJ)/config.h
+	cd $(OBJ)/intl && gl_cv_rpl_alloca=no gt_cv_func_CFPreferencesCopyAppValue=no gt_cv_func_CFLocaleCopyPreferredLanguages=no \
+		CC=$(CC) CPP="$(CC) -E $(BASE_CFLAGS)" CFLAGS="$(BASE_CFLAGS)" LDFLAGS="$(BASE_LDFLAGS)" \
+		AR=$(BINUTILS)-ar RANLIB=$(BINUTILS)-ranlib NM=$(NM) STRIP=$(STRIP) LD=$(BINUTILS)-ld \
+		OTOOL=$(BINUTILS)-otool LIPO=$(BINUTILS)-lipo NMEDIT=$(BINUTILS)-nmedit \
+		$(SRCROOT)/gettext-runtime/intl/configure --host=aarch64-apple-darwin \
+		--build=$(shell uname -m)-pc-linux-gnu --prefix=/usr --disable-static \
+		--with-included-libintl --with-libiconv-prefix=$(SYSROOT)/usr > configure.log
+	touch $@
+
+INTL_MAKE = $(MAKE) -C $(OBJ)/intl am__aclocal_m4_deps= am__configure_deps= \
+	AM_MAKEFLAGS="-o $(SRCROOT)/gettext-runtime/intl/gnulib-lib/Makefile.am"
+
+install: $(OBJ)/.configured
+	$(INTL_MAKE)
+	$(INTL_MAKE) DESTDIR=$(ROOT) install
+	rm -f $(ROOT)/usr/lib/*.la
+	rm -rf $(ROOT)/usr/share
+
+.PHONY: install
